@@ -1,0 +1,6 @@
+# Example pinned dependencies. Dependabot bumps these, and the depdiff
+# workflow scans every bump before it can be merged.
+requests==2.31.0
+urllib3==2.2.2
+idna==3.7
+six==1.16.0

@@ -1,0 +1,96 @@
+name: depdiff
+description: Behavioural diff of pinned PyPI dependency updates in a pull request. Flags updates that start reading secrets, phoning home or running new programs.
+branding:
+  icon: activity
+  color: red
+
+inputs:
+  base-ref:
+    description: Git ref to compare against (defaults to the PR base branch)
+    required: false
+    default: ""
+  backend:
+    description: Sandbox backend (docker | local)
+    required: false
+    default: docker
+  fail-on:
+    description: Fail the job at this verdict or worse (malicious | suspicious | review | never)
+    required: false
+    default: malicious
+  comment:
+    description: Post / update a PR comment with the results
+    required: false
+    default: "true"
+  python-version:
+    description: Python used to run depdiff itself
+    required: false
+    default: "3.12"
+
+outputs:
+  verdict:
+    description: Worst verdict across all scanned updates
+    value: ${{ steps.scan.outputs.verdict }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install depdiff
+      shell: bash
+      run: |
+        python -m pip install --disable-pip-version-check -q "${{ github.action_path }}"
+        sudo apt-get install -y -qq strace >/dev/null
+
+    - name: Scan dependency updates
+      id: scan
+      shell: bash
+      env:
+        BASE_REF: ${{ inputs.base-ref || format('origin/{0}', github.base_ref) }}
+        BACKEND: ${{ inputs.backend }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        set +e
+        git fetch --no-tags --depth=200 origin "${BASE_REF#origin/}" >/dev/null 2>&1
+        DEPDIFF="$(command -v depdiff)"
+        # The local backend needs root for Linux namespaces; docker needs no sudo.
+        RUN=""; [ "$BACKEND" = "local" ] && RUN="sudo -E env PATH=$PATH"
+        $RUN "$DEPDIFF" --db "$RUNNER_TEMP/depdiff.db" pr --base "$BASE_REF" --backend "$BACKEND" \
+          --fail-on "$FAIL_ON" --markdown "$RUNNER_TEMP/depdiff.md" --json "$RUNNER_TEMP/depdiff.json"
+        rc=$?
+        python - <<'PY' >> "$GITHUB_OUTPUT"
+        import json, os
+        rank = {"safe": 0, "review": 1, "suspicious": 2, "malicious": 3}
+        reports = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "depdiff.json")))
+        worst = max((r.get("verdict", "safe") for r in reports), key=rank.get, default="safe")
+        print(f"verdict={worst}")
+        PY
+        cat "$RUNNER_TEMP/depdiff.md" >> "$GITHUB_STEP_SUMMARY"
+        echo "rc=$rc" >> "$GITHUB_OUTPUT"
+
+    - name: Comment on the pull request
+      if: inputs.comment == 'true' && github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR: ${{ github.event.pull_request.number }}
+      run: |
+        id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+             --jq '.[] | select(.body | startswith("<!-- depdiff-report -->")) | .id' | head -1)
+        if [ -n "$id" ]; then
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@"$RUNNER_TEMP/depdiff.md" >/dev/null
+        else
+          gh pr comment "$PR" --body-file "$RUNNER_TEMP/depdiff.md"
+        fi
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: depdiff-report
+        path: ${{ runner.temp }}/depdiff.json
+        if-no-files-found: ignore
+
+    - name: Enforce fail-on
+      shell: bash
+      run: exit ${{ steps.scan.outputs.rc }}

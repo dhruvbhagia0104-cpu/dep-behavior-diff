@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+!src/depdiff/web/dist/
+.venv/
+venv/
+web/node_modules/
+fixtures/src/
+fixtures/dist/
+_site/
+*.db
+.pytest_cache/
