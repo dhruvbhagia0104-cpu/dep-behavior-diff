@@ -1,6 +1,6 @@
 # Sandbox image used by the Docker backend.
 # Pin the base image by digest in production (Dependabot can bump it).
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends strace util-linux \
