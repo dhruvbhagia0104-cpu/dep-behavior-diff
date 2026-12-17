@@ -85,7 +85,7 @@ runs:
           gh pr comment "$PR" --body-file "$RUNNER_TEMP/depdiff.md"
         fi
 
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       with:
         name: depdiff-report
         path: ${{ runner.temp }}/depdiff.json
